@@ -2,7 +2,7 @@
 
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { cn } from "cn";
-import type { AuthFormState } from "../actions";
+import type { AuthFormState } from "../state";
 
 export function AuthFeedback({ state }: { state: AuthFormState }) {
   if (!state.error && !state.notice) return null;

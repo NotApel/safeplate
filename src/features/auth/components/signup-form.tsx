@@ -6,7 +6,8 @@ import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { signUpAction, emptyAuthFormState } from "../actions";
+import { signUpAction } from "../actions";
+import { emptyAuthFormState } from "../state";
 import { AuthFeedback } from "./auth-feedback";
 
 export function SignupForm() {

@@ -1,0 +1,190 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+import { GoogleGenAI } from "@google/genai";
+
+const chatMessageSchema = z.object({
+  message: z
+    .string()
+    .trim()
+    .min(1, "Message cannot be empty")
+    .max(2000, "Message is too long"),
+  scanId: z.string().uuid("Invalid scan ID").optional(),
+});
+
+interface ScanRow {
+  id: string;
+  user_id: string;
+  product_name: string | null;
+  raw_ocr_text: string | null;
+  verdict: string;
+}
+
+interface FlagRow {
+  matched_term: string;
+  allergen_name: string;
+  match_type: string;
+  severity: string;
+}
+
+const CHAT_HISTORY_LIMIT = 10;
+
+function buildFallbackAnswer(
+  message: string,
+  scanContext: string | null
+): string {
+  if (scanContext) {
+    return "I could not reach the AI service right now, but the deterministic scan verdict above is final and unaffected. For safety, treat any AVOID or CAUTION result exactly as shown, and re-check the physical label. Please try asking again in a moment.";
+  }
+  return "I could not reach the AI service right now. Please try asking again in a moment. If your question is about a specific product, scanning its label will give you a deterministic allergen check that does not depend on the AI.";
+}
+
+export async function POST(request: Request) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const body = await request.json().catch(() => null);
+  const parsed = chatMessageSchema.safeParse(body);
+
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid input" },
+      { status: 400 }
+    );
+  }
+
+  // Load authoritative scan context server-side (never trust client verdicts)
+  let scanContext: string | null = null;
+  let scanId: string | null = null;
+
+  if (parsed.data.scanId) {
+    const { data: scan } = await supabase
+      .from("scans")
+      .select("id, user_id, product_name, raw_ocr_text, verdict")
+      .eq("id", parsed.data.scanId)
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (scan) {
+      const scanRow = scan as ScanRow;
+      scanId = scanRow.id;
+
+      const { data: flags } = await supabase
+        .from("scan_flags")
+        .select("matched_term, allergen_name, match_type, severity")
+        .eq("scan_id", scanRow.id);
+
+      const flagLines = ((flags ?? []) as FlagRow[])
+        .map(
+          (f) =>
+            `- "${f.matched_term}" → ${f.allergen_name} (${f.match_type}, ${f.severity})`
+        )
+        .join("\n");
+
+      scanContext = [
+        `Product: ${scanRow.product_name || "Unnamed label"}`,
+        `Locked Verdict: ${scanRow.verdict}`,
+        flagLines ? `Matched Flags:\n${flagLines}` : "Matched Flags: None",
+        `Ingredient Text: ${scanRow.raw_ocr_text ?? "(none)"}`,
+      ].join("\n");
+    }
+  }
+
+  // Load recent chat history for conversational continuity
+  const { data: history } = await supabase
+    .from("chat_messages")
+    .select("role, content")
+    .eq("user_id", user.id)
+    .order("created_at", { ascending: false })
+    .limit(CHAT_HISTORY_LIMIT);
+
+  const historyMessages = ((history ?? []) as { role: string; content: string }[])
+    .slice()
+    .reverse()
+    .map((m) => ({
+      role: m.role === "assistant" ? "model" : "user",
+      parts: [{ text: m.content }],
+    }));
+
+  // Persist the user's message
+  await supabase.from("chat_messages").insert({
+    user_id: user.id,
+    scan_id: scanId,
+    role: "user",
+    content: parsed.data.message,
+  });
+
+  // Generate the assistant reply with the strict safety guardrail
+  const apiKey = process.env.GEMINI_API_KEY;
+  let reply: string;
+
+  if (!apiKey) {
+    reply = buildFallbackAnswer(parsed.data.message, scanContext);
+  } else {
+    const ai = new GoogleGenAI({ apiKey });
+
+    const systemInstruction = [
+      "You are the SafePlate AI Assistant, a food-ingredient and allergy-safety helper.",
+      "SAFETY RULES (absolute, non-negotiable):",
+      "- The deterministic allergen engine's verdict is FINAL. You must NEVER contradict, downgrade, soften, or override it. Never tell the user an AVOID or CAUTION product is safe.",
+      "- You may explain ingredients, clarify what matched and why, and suggest questions to ask their clinician — but you cannot issue your own 'safe' verdict.",
+      "- If scan context is provided, every answer must be consistent with its verdict.",
+      "- Always recommend checking the physical package and consulting a clinician for medical decisions.",
+      "STYLE: plain, beginner-friendly language, 2-5 short sentences. Explain technical ingredient names simply.",
+    ].join(" ");
+
+    const contents = [
+      ...(scanContext
+        ? [
+            {
+              role: "user" as const,
+              parts: [{ text: `[Scan context — authoritative, use this]:\n${scanContext}` }],
+            },
+            {
+              role: "model" as const,
+              parts: [
+                {
+                  text: "Understood. I will answer consistently with the locked scan verdict and never override it.",
+                },
+              ],
+            },
+          ]
+        : []),
+      ...historyMessages,
+      { role: "user" as const, parts: [{ text: parsed.data.message }] },
+    ];
+
+    try {
+      const response = await ai.models.generateContent({
+        model: "gemini-3.5-flash-lite",
+        contents,
+        config: {
+          systemInstruction,
+          temperature: 0.3,
+          maxOutputTokens: 500,
+        },
+      });
+      reply =
+        response.text?.trim() ||
+        buildFallbackAnswer(parsed.data.message, scanContext);
+    } catch {
+      reply = buildFallbackAnswer(parsed.data.message, scanContext);
+    }
+  }
+
+  // Persist the assistant reply
+  await supabase.from("chat_messages").insert({
+    user_id: user.id,
+    scan_id: scanId,
+    role: "assistant",
+    content: reply,
+  });
+
+  return NextResponse.json({ reply }, { status: 201 });
+}

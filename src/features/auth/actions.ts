@@ -4,13 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-
-export interface AuthFormState {
-  error: string | null;
-  notice: string | null;
-}
-
-export const emptyAuthFormState: AuthFormState = { error: null, notice: null };
+import { emptyAuthFormState, type AuthFormState } from "./state";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -41,7 +35,7 @@ export async function signInAction(
   }
 
   revalidatePath("/", "layout");
-  redirect("/");
+  redirect("/dashboard");
 }
 
 export async function signUpAction(
@@ -102,7 +96,7 @@ export async function signUpAction(
   // Email confirmation enabled: session is null until the user clicks the link.
   if (data.session) {
     revalidatePath("/", "layout");
-    redirect("/");
+    redirect("/dashboard");
   }
 
   return {
