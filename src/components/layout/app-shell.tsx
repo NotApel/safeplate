@@ -8,11 +8,11 @@ import {
   Home,
   LogOut,
   MessageSquare,
-  ShieldCheck,
   UserCheck,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
+import { BrandMark } from "@/components/brand/brand-mark";
 
 const DESKTOP_NAV = [
   { href: "/dashboard", label: "Dashboard", icon: Home },
@@ -46,10 +46,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-card px-4 md:hidden">
         <Link
           href="/dashboard"
-          className="flex items-center gap-2 font-bold text-foreground"
+          className="flex items-center font-bold text-foreground"
         >
-          <ShieldCheck className="h-5 w-5 text-primary" aria-hidden="true" />
-          <span>SafePlate</span>
+          <BrandMark size="sm" />
         </Link>
         <Button
           variant="ghost"
@@ -65,9 +64,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex">
         {/* Desktop Sidebar */}
         <aside className="hidden md:fixed md:inset-y-0 md:flex md:w-60 md:flex-col md:border-r md:border-border md:bg-card">
-          <div className="flex h-16 items-center gap-2.5 border-b border-border px-6">
-            <ShieldCheck className="h-6 w-6 text-primary" aria-hidden="true" />
-            <span className="text-lg font-bold tracking-tight">SafePlate</span>
+          <div className="flex h-16 items-center border-b border-border px-6">
+            <Link href="/dashboard">
+              <BrandMark size="md" />
+            </Link>
           </div>
 
           <nav aria-label="Main navigation" className="flex-1 space-y-1 p-3">

@@ -8,6 +8,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { BrandMark } from "@/components/brand/brand-mark";
 
 export function AuthShell({
   title,
@@ -21,11 +22,8 @@ export function AuthShell({
   return (
     <div className="flex min-h-dvh flex-col bg-muted/40">
       <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-6 py-6">
-        <Link href="/" className="flex items-center gap-2.5" aria-label="SafePlate home">
-          <span className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-            <ShieldCheck className="size-5" aria-hidden />
-          </span>
-          <span className="text-xl font-bold tracking-tight">SafePlate</span>
+        <Link href="/" aria-label="SafePlate home">
+          <BrandMark />
         </Link>
         <p className="text-sm text-muted-foreground">Guidance only — always check the package.</p>
       </header>

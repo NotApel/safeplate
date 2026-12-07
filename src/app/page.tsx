@@ -18,30 +18,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { BrandMark } from "@/components/brand/brand-mark";
 
 export const metadata: Metadata = {
   title: "SafePlate — Eat with confidence",
   description:
     "Scan any ingredient label and understand what it means for your body — before it reaches your plate.",
 };
-
-function BrandMark({ size = "sm" }: { size?: "sm" | "lg" }) {
-  const box = size === "lg" ? "size-12" : "size-10";
-  const icon = size === "lg" ? "h-6 w-6" : "h-5 w-5";
-  const text = size === "lg" ? "text-2xl" : "text-xl";
-  return (
-    <span className="flex items-center gap-2.5">
-      <span
-        className={`flex ${box} items-center justify-center rounded-xl bg-primary text-primary-foreground`}
-      >
-        <ShieldCheck className={icon} aria-hidden="true" />
-      </span>
-      <span className={`${text} font-bold tracking-tight text-foreground`}>
-        SafePlate
-      </span>
-    </span>
-  );
-}
 
 const HOW_IT_WORKS = [
   {
