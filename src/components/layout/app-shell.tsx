@@ -26,6 +26,7 @@ const MOBILE_NAV = [
   { href: "/dashboard", label: "Home", icon: Home },
   { href: "/scan", label: "Scan", icon: Camera, primary: true },
   { href: "/history", label: "History", icon: History },
+  { href: "/assistant", label: "Assistant", icon: MessageSquare },
   { href: "/profile", label: "Profile", icon: UserCheck },
 ];
 

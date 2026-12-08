@@ -105,3 +105,82 @@ export async function signUpAction(
       "Account created! Check your inbox for the confirmation link, then sign in.",
   };
 }
+
+export async function requestPasswordResetAction(
+  _prev: AuthFormState,
+  formData: FormData
+): Promise<AuthFormState> {
+  const email = String(formData.get("email") ?? "")
+    .trim()
+    .toLowerCase();
+
+  if (!EMAIL_PATTERN.test(email)) {
+    return { ...emptyAuthFormState, error: "Enter a valid email address." };
+  }
+
+  const headersList = await headers();
+  const proto = headersList.get("x-forwarded-proto") ?? "http";
+  const host = headersList.get("host");
+  const origin = proto && host ? `${proto}://${host}` : headersList.get("origin");
+
+  const supabase = await createClient();
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    ...(origin
+      ? { redirectTo: `${origin}/auth/callback?next=${encodeURIComponent("/reset-password")}` }
+      : {}),
+  });
+
+  // Always show the same neutral message to avoid revealing which emails exist.
+  if (error) {
+    return {
+      ...emptyAuthFormState,
+      notice:
+        "If an account exists for that email, a reset link has been sent. Please check your inbox.",
+    };
+  }
+
+  return {
+    error: null,
+    notice:
+      "If an account exists for that email, a reset link has been sent. Please check your inbox.",
+  };
+}
+
+export async function updatePasswordAction(
+  _prev: AuthFormState,
+  formData: FormData
+): Promise<AuthFormState> {
+  const password = String(formData.get("password") ?? "");
+
+  if (password.length < 8) {
+    return {
+      ...emptyAuthFormState,
+      error: "Password must be at least 8 characters.",
+    };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return {
+      ...emptyAuthFormState,
+      error:
+        "Your reset link has expired or is invalid. Please request a new one.",
+    };
+  }
+
+  const { error } = await supabase.auth.updateUser({ password });
+
+  if (error) {
+    return { ...emptyAuthFormState, error: "Could not update your password. Please try again." };
+  }
+
+  revalidatePath("/", "layout");
+  return {
+    error: null,
+    notice: "Password updated successfully. You can now sign in with your new password.",
+  };
+}
