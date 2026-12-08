@@ -6,6 +6,7 @@ import {
   buildUserAllergyProfileContext,
   type AssistantUserAllergenRow,
 } from "@/services/server/assistant-context";
+import { loadScanWithFlags, normalizeFlags } from "@/services/server/scans";
 
 const chatMessageSchema = z.object({
   message: z
@@ -15,21 +16,6 @@ const chatMessageSchema = z.object({
     .max(2000, "Message is too long"),
   scanId: z.string().uuid("Invalid scan ID").optional(),
 });
-
-interface ScanRow {
-  id: string;
-  user_id: string;
-  product_name: string | null;
-  raw_ocr_text: string | null;
-  verdict: string;
-}
-
-interface FlagRow {
-  matched_term: string;
-  allergen_name: string;
-  match_type: string;
-  severity: string;
-}
 
 const CHAT_HISTORY_LIMIT = 10;
 
@@ -68,23 +54,16 @@ export async function POST(request: Request) {
   let scanId: string | null = null;
 
   if (parsed.data.scanId) {
-    const { data: scan } = await supabase
-      .from("scans")
-      .select("id, user_id, product_name, raw_ocr_text, verdict")
-      .eq("id", parsed.data.scanId)
-      .eq("user_id", user.id)
-      .maybeSingle();
+    const scan = await loadScanWithFlags(
+      supabase,
+      user.id,
+      parsed.data.scanId
+    );
 
     if (scan) {
-      const scanRow = scan as ScanRow;
-      scanId = scanRow.id;
+      scanId = scan.id;
 
-      const { data: flags } = await supabase
-        .from("scan_flags")
-        .select("matched_term, allergen_name, match_type, severity")
-        .eq("scan_id", scanRow.id);
-
-      const flagLines = ((flags ?? []) as FlagRow[])
+      const flagLines = normalizeFlags(scan.scan_flags)
         .map(
           (f) =>
             `- "${f.matched_term}" → ${f.allergen_name} (${f.match_type}, ${f.severity})`
@@ -92,10 +71,10 @@ export async function POST(request: Request) {
         .join("\n");
 
       scanContext = [
-        `Product: ${scanRow.product_name || "Unnamed label"}`,
-        `Locked Verdict: ${scanRow.verdict}`,
+        `Product: ${scan.product_name || "Unnamed label"}`,
+        `Locked Verdict: ${scan.verdict}`,
         flagLines ? `Matched Flags:\n${flagLines}` : "Matched Flags: None",
-        `Ingredient Text: ${scanRow.raw_ocr_text ?? "(none)"}`,
+        `Ingredient Text: ${scan.raw_ocr_text ?? "(none)"}`,
       ].join("\n");
     }
   }
@@ -215,4 +194,29 @@ export async function POST(request: Request) {
   });
 
   return NextResponse.json({ reply }, { status: 201 });
+}
+
+export async function DELETE() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const { error } = await supabase
+    .from("chat_messages")
+    .delete()
+    .eq("user_id", user.id);
+
+  if (error) {
+    return NextResponse.json(
+      { error: "Failed to clear chat history" },
+      { status: 500 }
+    );
+  }
+
+  return NextResponse.json({ cleared: true });
 }

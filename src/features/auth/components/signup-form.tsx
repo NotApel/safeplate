@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { Suspense, useActionState, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +12,30 @@ import { emptyAuthFormState, type AuthFormState } from "../state";
 import { AuthDivider } from "./auth-divider";
 import { AuthFeedback } from "./auth-feedback";
 import { GoogleAuthButton } from "./google-auth-button";
+
+function NextPathField() {
+  const searchParams = useSearchParams();
+  return <input type="hidden" name="next" value={searchParams.get("next") ?? ""} />;
+}
+
+function GoogleButtonWithNext({
+  isPending,
+  setOauthError,
+}: {
+  isPending: boolean;
+  setOauthError: (v: string | null) => void;
+}) {
+  const searchParams = useSearchParams();
+  return (
+    <GoogleAuthButton
+      label="Continue with Google"
+      disabled={isPending}
+      onStart={() => setOauthError(null)}
+      onError={setOauthError}
+      nextPath={searchParams.get("next") ?? ""}
+    />
+  );
+}
 
 export function SignupForm() {
   const [state, formAction, isPending] = useActionState(
@@ -27,12 +52,9 @@ export function SignupForm() {
     <div className="flex flex-col gap-5">
       <AuthFeedback state={activeFeedback} />
 
-      <GoogleAuthButton
-        label="Continue with Google"
-        disabled={isPending}
-        onStart={() => setOauthError(null)}
-        onError={setOauthError}
-      />
+      <Suspense fallback={null}>
+        <GoogleButtonWithNext isPending={isPending} setOauthError={setOauthError} />
+      </Suspense>
 
       <AuthDivider />
 
@@ -42,6 +64,9 @@ export function SignupForm() {
         className="flex flex-col gap-5"
         noValidate
       >
+        <Suspense fallback={null}>
+          <NextPathField />
+        </Suspense>
         <div className="flex flex-col gap-2">
           <Label htmlFor="fullName">Full name</Label>
           <Input

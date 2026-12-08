@@ -7,28 +7,10 @@ import {
   ScanResultView,
   type ScanFlag,
 } from "@/components/scan/scan-result-view";
+import { loadScanWithFlags, normalizeFlags } from "@/services/server/scans";
+import { isVerdict } from "@/lib/verdict";
+import { UUID_PATTERN } from "@/lib/utils";
 import type { Verdict } from "@/core/allergen-engine/types";
-
-interface ScanRow {
-  id: string;
-  user_id: string;
-  product_name: string | null;
-  raw_ocr_text: string | null;
-  verdict: string;
-  ai_explanation: string | null;
-  ocr_confidence: number | null;
-  created_at: string;
-}
-
-interface ScanFlagRow {
-  matched_term: string;
-  allergen_name: string;
-  match_type: "direct" | "synonym" | "trace" | "custom";
-  severity: "AVOID" | "CAUTION";
-}
-
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default function ScanResultPage({
   params,
@@ -42,7 +24,11 @@ export default function ScanResultPage({
   );
 }
 
-async function ScanResultContent({ params }: { params: Promise<{ id: string }> }) {
+async function ScanResultContent({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
   await connection();
   const { id } = await params;
 
@@ -59,34 +45,23 @@ async function ScanResultContent({ params }: { params: Promise<{ id: string }> }
     redirect("/login");
   }
 
-  const { data: scan, error } = await supabase
-    .from("scans")
-    .select(
-      "id, user_id, product_name, raw_ocr_text, verdict, ai_explanation, ocr_confidence, created_at"
-    )
-    .eq("id", id)
-    .single();
+  const scan = await loadScanWithFlags(supabase, user.id, id);
 
-  if (error || !scan || scan.user_id !== user.id) {
+  if (!scan) {
     notFound();
   }
 
-  const scanRow = scan as ScanRow;
-  const { data: flags } = await supabase
-    .from("scan_flags")
-    .select("matched_term, allergen_name, match_type, severity")
-    .eq("scan_id", scanRow.id)
-    .order("created_at", { ascending: true });
+  // Guard against a corrupted verdict value crashing the result view
+  const verdict: Verdict = isVerdict(scan.verdict)
+    ? scan.verdict
+    : "UNABLE_TO_VERIFY";
 
-  const flagRows: ScanFlag[] = (flags ?? []).map((row) => {
-    const flag = row as ScanFlagRow;
-    return {
-      matchedTerm: flag.matched_term,
-      allergenName: flag.allergen_name,
-      matchType: flag.match_type,
-      severity: flag.severity,
-    };
-  });
+  const flags = normalizeFlags(scan.scan_flags).map((flag) => ({
+    matchedTerm: flag.matched_term,
+    allergenName: flag.allergen_name,
+    matchType: flag.match_type,
+    severity: flag.severity,
+  }));
 
   return (
     <AppShell>
@@ -99,18 +74,16 @@ async function ScanResultContent({ params }: { params: Promise<{ id: string }> }
         </div>
 
         <ScanResultView
-          scanId={scanRow.id}
-          verdict={scanRow.verdict as Verdict}
-          productName={scanRow.product_name ?? ""}
-          ingredientsText={scanRow.raw_ocr_text ?? ""}
-          aiExplanation={scanRow.ai_explanation}
-          flags={flagRows}
+          scanId={scan.id}
+          verdict={verdict}
+          productName={scan.product_name ?? ""}
+          ingredientsText={scan.raw_ocr_text ?? ""}
+          aiExplanation={scan.ai_explanation}
+          flags={flags as ScanFlag[]}
           ocrConfidence={
-            scanRow.ocr_confidence !== null
-              ? Number(scanRow.ocr_confidence)
-              : null
+            scan.ocr_confidence !== null ? Number(scan.ocr_confidence) : null
           }
-          createdAt={scanRow.created_at}
+          createdAt={scan.created_at}
         />
       </div>
     </AppShell>

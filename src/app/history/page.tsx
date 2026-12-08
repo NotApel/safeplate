@@ -3,10 +3,8 @@ import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { AppShell } from "@/components/layout/app-shell";
-import {
-  HistoryList,
-  type HistoryScan,
-} from "@/components/history/history-list";
+import { HistoryList } from "@/components/history/history-list";
+import { loadUserScans } from "@/services/server/scans";
 
 export default function HistoryPage() {
   return (
@@ -27,14 +25,7 @@ async function HistoryContent() {
     redirect("/login");
   }
 
-  const { data } = await supabase
-    .from("scans")
-    .select(
-      "id, product_name, verdict, ocr_confidence, created_at, scan_flags(matched_term, allergen_name, match_type, severity)"
-    )
-    .eq("user_id", user.id)
-    .order("created_at", { ascending: false })
-    .limit(100);
+  const scans = await loadUserScans(supabase, user.id);
 
   return (
     <AppShell>
@@ -47,7 +38,7 @@ async function HistoryContent() {
           </p>
         </div>
 
-        <HistoryList initialScans={(data ?? []) as HistoryScan[]} />
+        <HistoryList initialScans={scans} />
       </div>
     </AppShell>
   );

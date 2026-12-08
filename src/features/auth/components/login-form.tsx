@@ -27,6 +27,38 @@ function OAuthCallbackError() {
   return <AuthFeedback state={{ error: message, notice: null }} />;
 }
 
+/**
+ * useSearchParams() cannot be evaluated during static prerender, so reads of
+ * ?next= must live inside a component wrapped in <Suspense>.
+ */
+function NextPathField() {
+  const searchParams = useSearchParams();
+  return <input type="hidden" name="next" value={searchParams.get("next") ?? ""} />;
+}
+
+function GoogleButtonWithNext({
+  isPending,
+  setHasInteracted,
+  setOauthError,
+}: {
+  isPending: boolean;
+  setHasInteracted: (v: boolean) => void;
+  setOauthError: (v: string | null) => void;
+}) {
+  const searchParams = useSearchParams();
+  return (
+    <GoogleAuthButton
+      disabled={isPending}
+      onStart={() => {
+        setHasInteracted(true);
+        setOauthError(null);
+      }}
+      onError={setOauthError}
+      nextPath={searchParams.get("next") ?? ""}
+    />
+  );
+}
+
 export function LoginForm() {
   const [state, formAction, isPending] = useActionState(signInAction, initialState);
   const [oauthError, setOauthError] = useState<string | null>(null);
@@ -49,14 +81,13 @@ export function LoginForm() {
         </Suspense>
       ) : null}
 
-      <GoogleAuthButton
-        disabled={isPending}
-        onStart={() => {
-          setHasInteracted(true);
-          setOauthError(null);
-        }}
-        onError={setOauthError}
-      />
+      <Suspense fallback={null}>
+        <GoogleButtonWithNext
+          isPending={isPending}
+          setHasInteracted={setHasInteracted}
+          setOauthError={setOauthError}
+        />
+      </Suspense>
 
       <AuthDivider />
 
@@ -69,6 +100,10 @@ export function LoginForm() {
         className="flex flex-col gap-5"
         noValidate
       >
+        <Suspense fallback={null}>
+          <NextPathField />
+        </Suspense>
+
         <div className="flex flex-col gap-2">
           <Label htmlFor="email">Email address</Label>
           <Input

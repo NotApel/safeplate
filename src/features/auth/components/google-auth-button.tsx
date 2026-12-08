@@ -10,6 +10,7 @@ interface GoogleAuthButtonProps {
   disabled?: boolean;
   onStart?: () => void;
   onError?: (message: string | null) => void;
+  nextPath?: string;
 }
 
 export function GoogleAuthButton({
@@ -17,6 +18,7 @@ export function GoogleAuthButton({
   disabled = false,
   onStart,
   onError,
+  nextPath = "",
 }: GoogleAuthButtonProps) {
   const [isPending, setIsPending] = useState(false);
 
@@ -30,7 +32,9 @@ export function GoogleAuthButton({
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: `${window.location.origin}/auth/callback`,
+          redirectTo: nextPath
+            ? `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`
+            : `${window.location.origin}/auth/callback`,
           queryParams: {
             prompt: "select_account",
           },

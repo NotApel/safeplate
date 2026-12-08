@@ -2,17 +2,12 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import {
-  AlertTriangle,
-  Ban,
-  Camera,
-  CheckCircle2,
-  HelpCircle,
-  ShieldCheck,
-  UserCheck,
-} from "lucide-react";
+import { Camera, ShieldCheck, UserCheck } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { AppShell } from "@/components/layout/app-shell";
+import { VerdictBadge } from "@/lib/verdict";
+import { getUserAllergenNames } from "@/services/server/allergens";
+import { loadUserScans } from "@/services/server/scans";
 import {
   Card,
   CardContent,
@@ -29,18 +24,6 @@ export default function DashboardPage() {
   );
 }
 
-interface RecentScanRow {
-  id: string;
-  product_name: string | null;
-  verdict: string;
-  created_at: string;
-}
-
-interface UserAllergenRow {
-  custom_name: string | null;
-  allergens: { name: string; slug: string } | { name: string; slug: string }[] | null;
-}
-
 async function DashboardContent() {
   await connection();
   const supabase = await createClient();
@@ -52,32 +35,10 @@ async function DashboardContent() {
     redirect("/login");
   }
 
-  const [allergensRes, scansRes] = await Promise.all([
-    supabase
-      .from("user_allergens")
-      .select("custom_name, allergens(name, slug)")
-      .eq("user_id", user.id),
-    supabase
-      .from("scans")
-      .select("id, product_name, verdict, created_at")
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false })
-      .limit(5),
+  const [allergenNames, recentScans] = await Promise.all([
+    getUserAllergenNames(supabase, user.id),
+    loadUserScans(supabase, user.id, 5),
   ]);
-
-  const allergenNames: string[] = [];
-  for (const row of (allergensRes.data ?? []) as UserAllergenRow[]) {
-    if (row.custom_name) {
-      allergenNames.push(row.custom_name);
-    } else if (row.allergens) {
-      const allergen = Array.isArray(row.allergens)
-        ? row.allergens[0]
-        : row.allergens;
-      if (allergen) allergenNames.push(allergen.name);
-    }
-  }
-
-  const recentScans = (scansRes.data ?? []) as RecentScanRow[];
 
   const rawName =
     (user.user_metadata?.full_name as string | undefined) ??
@@ -174,45 +135,19 @@ async function DashboardContent() {
               </p>
             ) : (
               <ul className="space-y-2">
-                {recentScans.map((scan) => {
-                  const icon =
-                    scan.verdict === "AVOID"
-                      ? Ban
-                      : scan.verdict === "CAUTION"
-                        ? AlertTriangle
-                        : scan.verdict === "SAFE"
-                          ? CheckCircle2
-                          : HelpCircle;
-                  const VerdictIcon = icon;
-                  const classes =
-                    scan.verdict === "AVOID"
-                      ? "bg-status-avoid-bg text-status-avoid"
-                      : scan.verdict === "CAUTION"
-                        ? "bg-status-caution-bg text-status-caution"
-                        : scan.verdict === "SAFE"
-                          ? "bg-status-safe-bg text-status-safe"
-                          : "bg-status-unknown-bg text-status-unknown";
-                  return (
-                    <li key={scan.id}>
-                      <Link
-                        href={`/scan/${scan.id}`}
-                        className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 px-4 py-3 transition-colors hover:bg-muted"
-                      >
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-                          {scan.product_name || "Scanned Label"}
-                        </span>
-                        <span
-                          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${classes}`}
-                        >
-                          <VerdictIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                          {scan.verdict === "UNABLE_TO_VERIFY"
-                            ? "UNVERIFIED"
-                            : scan.verdict}
-                        </span>
-                      </Link>
-                    </li>
-                  );
-                })}
+                {recentScans.map((scan) => (
+                  <li key={scan.id}>
+                    <Link
+                      href={`/scan/${scan.id}`}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 px-4 py-3 transition-colors hover:bg-muted"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                        {scan.product_name || "Scanned Label"}
+                      </span>
+                      <VerdictBadge verdict={scan.verdict} />
+                    </Link>
+                  </li>
+                ))}
               </ul>
             )}
           </CardContent>

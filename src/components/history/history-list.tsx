@@ -3,10 +3,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle,
-  Ban,
-  CheckCircle2,
-  HelpCircle,
   Loader2,
   RotateCcw,
   Search,
@@ -15,37 +11,21 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { VerdictBadge, VERDICTS } from "@/lib/verdict";
+import type { ScanRow } from "@/services/server/scans";
 
-interface HistoryFlag {
-  matched_term: string;
-  allergen_name: string;
-  match_type: "direct" | "synonym" | "trace" | "custom";
-  severity: "AVOID" | "CAUTION";
-}
+export type HistoryScan = ScanRow;
 
-export interface HistoryScan {
-  id: string;
-  product_name: string | null;
-  verdict: string;
-  ocr_confidence: number | null;
-  created_at: string;
-  scan_flags: HistoryFlag[] | HistoryFlag | null;
-}
-
-const FILTERS: { key: string; label: string }[] = [
+const FILTERS: { key: "all" | (typeof VERDICTS)[number]; label: string }[] = [
   { key: "all", label: "All" },
-  { key: "AVOID", label: "Avoid" },
-  { key: "CAUTION", label: "Caution" },
-  { key: "SAFE", label: "Safe" },
-  { key: "UNABLE_TO_VERIFY", label: "Unverified" },
+  ...VERDICTS.map((verdict) => ({
+    key: verdict,
+    label:
+      verdict === "UNABLE_TO_VERIFY"
+        ? "Unverified"
+        : verdict.charAt(0) + verdict.slice(1).toLowerCase(),
+  })),
 ];
-
-const VERDICT_ICONS: Record<string, typeof Ban> = {
-  SAFE: CheckCircle2,
-  CAUTION: AlertTriangle,
-  AVOID: Ban,
-  UNABLE_TO_VERIFY: HelpCircle,
-};
 
 function formatTimestamp(iso: string): string {
   const date = new Date(iso);
@@ -63,43 +43,31 @@ function formatTimestamp(iso: string): string {
   });
 }
 
-function verdictClasses(verdict: string): string {
-  switch (verdict) {
-    case "SAFE":
-      return "bg-status-safe-bg text-status-safe";
-    case "CAUTION":
-      return "bg-status-caution-bg text-status-caution";
-    case "AVOID":
-      return "bg-status-avoid-bg text-status-avoid";
-    default:
-      return "bg-status-unknown-bg text-status-unknown";
-  }
-}
-
 export function HistoryList({ initialScans }: { initialScans: HistoryScan[] }) {
   const [scans, setScans] = useState<HistoryScan[]>(initialScans);
-  const [activeFilter, setActiveFilter] = useState("all");
+  const [activeFilter, setActiveFilter] = useState<
+    "all" | (typeof VERDICTS)[number]
+  >("all");
   const [search, setSearch] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
 
   const counts = {
     all: scans.length,
-    AVOID: scans.filter((s) => s.verdict === "AVOID").length,
-    CAUTION: scans.filter((s) => s.verdict === "CAUTION").length,
-    SAFE: scans.filter((s) => s.verdict === "SAFE").length,
-    UNABLE_TO_VERIFY: scans.filter((s) => s.verdict === "UNABLE_TO_VERIFY")
-      .length,
+    ...VERDICTS.reduce(
+      (acc, verdict) => {
+        acc[verdict] = scans.filter((s) => s.verdict === verdict).length;
+        return acc;
+      },
+      {} as Record<(typeof VERDICTS)[number], number>
+    ),
   };
 
   const normalized = scans.map((scan) => ({
     ...scan,
-    flags: Array.isArray(scan.scan_flags)
-      ? scan.scan_flags
-      : scan.scan_flags
-        ? [scan.scan_flags]
-        : [],
+    flags: scan.scan_flags ?? [],
   }));
 
   const query = search.trim().toLowerCase();
@@ -124,6 +92,7 @@ export function HistoryList({ initialScans }: { initialScans: HistoryScan[] }) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Could not delete scan");
       setScans((prev) => prev.filter((s) => s.id !== id));
+      setConfirmDeleteId(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not delete scan");
     } finally {
@@ -232,22 +201,14 @@ export function HistoryList({ initialScans }: { initialScans: HistoryScan[] }) {
       ) : (
         <ul className="space-y-3">
           {filtered.map((scan) => {
-            const VerdictIcon =
-              VERDICT_ICONS[scan.verdict] ?? HelpCircle;
+            const isConfirming = confirmDeleteId === scan.id;
             return (
               <li key={scan.id}>
                 <Card>
                   <CardContent className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${verdictClasses(scan.verdict)}`}
-                        >
-                          <VerdictIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                          {scan.verdict === "UNABLE_TO_VERIFY"
-                            ? "UNVERIFIED"
-                            : scan.verdict}
-                        </span>
+                        <VerdictBadge verdict={scan.verdict} />
                         <span className="text-xs text-muted-foreground">
                           {formatTimestamp(scan.created_at)}
                         </span>
@@ -278,20 +239,46 @@ export function HistoryList({ initialScans }: { initialScans: HistoryScan[] }) {
                       )}
                     </div>
                     <div className="flex shrink-0 items-center gap-2 sm:flex-col sm:items-end">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDelete(scan.id)}
-                        disabled={busyId === scan.id}
-                        aria-label={`Delete scan for ${scan.product_name || "scanned label"}`}
-                        className="min-h-[44px] text-muted-foreground hover:text-status-avoid"
-                      >
-                        {busyId === scan.id ? (
-                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                        ) : (
+                      {isConfirming ? (
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            variant="destructive"
+                            size="sm"
+                            onClick={() => handleDelete(scan.id)}
+                            disabled={busyId === scan.id}
+                            className="min-h-[44px]"
+                          >
+                            {busyId === scan.id ? (
+                              <Loader2
+                                className="h-4 w-4 animate-spin"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              "Confirm delete"
+                            )}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setConfirmDeleteId(null)}
+                            disabled={busyId === scan.id}
+                            className="min-h-[44px]"
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setConfirmDeleteId(scan.id)}
+                          disabled={busyId === scan.id}
+                          aria-label={`Delete scan for ${scan.product_name || "scanned label"}`}
+                          className="min-h-[44px] text-muted-foreground hover:text-status-avoid"
+                        >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        )}
-                      </Button>
+                        </Button>
+                      )}
                     </div>
                   </CardContent>
                 </Card>

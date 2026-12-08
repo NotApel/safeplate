@@ -1,9 +1,13 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   Ban,
   CheckCircle2,
   HelpCircle,
+  Loader2,
   RotateCcw,
   Sparkles,
   ShieldCheck,
@@ -142,6 +146,32 @@ export function ScanResultView({
     hour: "2-digit",
     minute: "2-digit",
   });
+
+  // The analyze route returns before the AI explanation is ready; fetch it
+  // here (served instantly if the background task already stored it).
+  const [explanation, setExplanation] = useState<string | null>(aiExplanation);
+  const [explanationError, setExplanationError] = useState(false);
+
+  useEffect(() => {
+    if (aiExplanation) return;
+    let cancelled = false;
+
+    async function loadExplanation() {
+      try {
+        const res = await fetch(`/api/scans/${scanId}/explanation`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error ?? "unavailable");
+        if (!cancelled) setExplanation(data.explanation);
+      } catch {
+        if (!cancelled) setExplanationError(true);
+      }
+    }
+
+    void loadExplanation();
+    return () => {
+      cancelled = true;
+    };
+  }, [aiExplanation, scanId]);
 
   return (
     <div className="space-y-6">
@@ -292,9 +322,20 @@ export function ScanResultView({
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <p className="text-sm leading-relaxed text-foreground">
-            {aiExplanation ?? "No explanation available for this scan."}
-          </p>
+          {explanation ? (
+            <p className="text-sm leading-relaxed text-foreground">
+              {explanation}
+            </p>
+          ) : explanationError ? (
+            <p className="text-sm text-muted-foreground">
+              No explanation is available for this scan.
+            </p>
+          ) : (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              Generating explanation…
+            </p>
+          )}
           <Link
             href={`/assistant?scanId=${scanId}`}
             className="inline-flex items-center gap-2 rounded-md border border-border bg-background px-3.5 py-2 text-sm font-medium text-primary hover:bg-muted"

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Loader2, Send, ShieldCheck, Sparkles } from "lucide-react";
+import { Loader2, Send, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -54,12 +54,34 @@ export function AssistantChat({
   const [input, setInput] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isClearing, setIsClearing] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages]);
+
+  async function handleClearChat() {
+    setIsClearing(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/assistant/chat", { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error ?? "Could not clear chat history.");
+      }
+      setMessages([]);
+      setConfirmClear(false);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not clear chat history."
+      );
+    } finally {
+      setIsClearing(false);
+    }
+  }
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
@@ -112,6 +134,44 @@ export function AssistantChat({
           Ask about unfamiliar ingredients, allergen matches, or a scan&apos;s
           verdict.
         </CardDescription>
+        {messages.length > 0 && !confirmClear && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setConfirmClear(true)}
+            disabled={isSending || isClearing}
+            className="min-h-[44px] text-muted-foreground hover:text-status-avoid"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+            Clear chat
+          </Button>
+        )}
+        {confirmClear && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={handleClearChat}
+              disabled={isClearing}
+              className="min-h-[44px]"
+            >
+              {isClearing ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                "Delete all messages"
+              )}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setConfirmClear(false)}
+              disabled={isClearing}
+              className="min-h-[44px]"
+            >
+              Cancel
+            </Button>
+          </div>
+        )}
       </CardHeader>
 
       <CardContent className="flex flex-1 flex-col gap-4">

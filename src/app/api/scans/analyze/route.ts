@@ -1,14 +1,9 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { analyzeScanSchema } from "@/lib/validators/scan";
 import { analyzeIngredients } from "@/core/allergen-engine/engine";
-import type { UserAllergenRule } from "@/core/allergen-engine/types";
 import { generateScanExplanation } from "@/services/server/gemini-explainer";
-
-interface JoinedAllergenRow {
-  custom_name: string | null;
-  allergens: { name: string; slug: string } | { name: string; slug: string }[] | null;
-}
+import { getUserAllergenRules } from "@/services/server/allergens";
 
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -31,19 +26,16 @@ export async function POST(request: Request) {
   }
 
   // Load the user's authoritative profile & allergens from Supabase
-  const [profileRes, userAllergensRes] = await Promise.all([
+  const [profileRes, rules] = await Promise.all([
     supabase
       .from("profiles")
       .select("trace_preference")
       .eq("id", user.id)
       .single(),
-    supabase
-      .from("user_allergens")
-      .select("custom_name, allergens(name, slug)")
-      .eq("user_id", user.id),
+    getUserAllergenRules(supabase, user.id),
   ]);
 
-  if (profileRes.error || userAllergensRes.error) {
+  if (profileRes.error) {
     return NextResponse.json(
       { error: "Failed to load your allergy profile" },
       { status: 500 }
@@ -53,19 +45,7 @@ export async function POST(request: Request) {
   const tracePreference =
     profileRes.data?.trace_preference === "avoid" ? "avoid" : "caution";
 
-  const rules: UserAllergenRule[] = [];
-  for (const row of (userAllergensRes.data ?? []) as JoinedAllergenRow[]) {
-    if (row.custom_name) {
-      rules.push({ name: row.custom_name, isCustom: true });
-    } else if (row.allergens) {
-      const allergen = Array.isArray(row.allergens) ? row.allergens[0] : row.allergens;
-      if (allergen) {
-        rules.push({ name: allergen.name, slug: allergen.slug, isCustom: false });
-      }
-    }
-  }
-
-  // 1. Run the deterministic engine (source of truth)
+  // 1. Run the deterministic engine (source of truth) — milliseconds
   const analysis = analyzeIngredients({
     ingredientsText: parsed.data.ingredientsText,
     isOcrReliable: parsed.data.isOcrReliable,
@@ -74,14 +54,7 @@ export async function POST(request: Request) {
     tracePreference,
   });
 
-  // 2. Generate AI explanation (never overrides verdict)
-  const aiExplanation = await generateScanExplanation({
-    productName: parsed.data.productName,
-    ingredientsText: parsed.data.ingredientsText,
-    analysis,
-  });
-
-  // 3. Persist scan to Supabase
+  // 2. Persist the scan + flags immediately so the client can navigate now
   const { data: savedScan, error: scanError } = await supabase
     .from("scans")
     .insert({
@@ -90,7 +63,7 @@ export async function POST(request: Request) {
       raw_ocr_text: parsed.data.ingredientsText,
       cleaned_ingredients_text: parsed.data.ingredientsText,
       verdict: analysis.verdict,
-      ai_explanation: aiExplanation,
+      ai_explanation: null,
       ocr_confidence: parsed.data.ocrConfidence,
     })
     .select("id")
@@ -115,11 +88,27 @@ export async function POST(request: Request) {
     );
   }
 
+  // 3. Generate the AI explanation after the response is sent; the result
+  // page's explanation endpoint falls back to lazy generation if this
+  // background task has not finished (or was cut off) by the time it asks.
+  after(async () => {
+    const explanation = await generateScanExplanation({
+      productName: parsed.data.productName,
+      ingredientsText: parsed.data.ingredientsText,
+      analysis,
+    });
+    await supabase
+      .from("scans")
+      .update({ ai_explanation: explanation })
+      .eq("id", savedScan.id);
+  });
+
   return NextResponse.json(
     {
       scanId: savedScan.id,
       analysis,
-      aiExplanation,
+      aiExplanation: null,
+      explanationPending: true,
     },
     { status: 201 }
   );
