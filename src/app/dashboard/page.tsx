@@ -79,8 +79,10 @@ async function DashboardContent() {
 
   const recentScans = (scansRes.data ?? []) as RecentScanRow[];
 
-  const firstName = (user.user_metadata?.full_name as string | undefined)
-    ?.split(" ")[0];
+  const rawName =
+    (user.user_metadata?.full_name as string | undefined) ??
+    (user.user_metadata?.name as string | undefined);
+  const firstName = rawName?.trim().split(/\s+/)[0] || undefined;
 
   return (
     <AppShell>

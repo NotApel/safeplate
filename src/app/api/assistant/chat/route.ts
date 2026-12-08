@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { GoogleGenAI } from "@google/genai";
+import {
+  buildUserAllergyProfileContext,
+  type AssistantUserAllergenRow,
+} from "@/services/server/assistant-context";
 
 const chatMessageSchema = z.object({
   message: z
@@ -96,15 +100,36 @@ export async function POST(request: Request) {
     }
   }
 
-  // Load recent chat history for conversational continuity
-  const { data: history } = await supabase
-    .from("chat_messages")
-    .select("role, content")
-    .eq("user_id", user.id)
-    .order("created_at", { ascending: false })
-    .limit(CHAT_HISTORY_LIMIT);
+  // Load user allergy profile and recent chat history in parallel
+  const [profileRes, userAllergensRes, historyRes] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("trace_preference")
+      .eq("id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("user_allergens")
+      .select("custom_name, severity, avoid_traces, allergens(name, slug)")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: true }),
+    supabase
+      .from("chat_messages")
+      .select("role, content")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(CHAT_HISTORY_LIMIT),
+  ]);
 
-  const historyMessages = ((history ?? []) as { role: string; content: string }[])
+  const tracePreference =
+    profileRes.data?.trace_preference === "avoid" ? "avoid" : "caution";
+  const profileContext = buildUserAllergyProfileContext({
+    tracePreference,
+    userAllergens: (userAllergensRes.data ?? []) as AssistantUserAllergenRow[],
+  });
+
+  const historyMessages = (
+    (historyRes.data ?? []) as { role: string; content: string }[]
+  )
     .slice()
     .reverse()
     .map((m) => ({
@@ -131,13 +156,16 @@ export async function POST(request: Request) {
 
     const systemInstruction = [
       "You are the SafePlate AI Assistant, a food-ingredient and allergy-safety helper.",
+      "You HAVE direct access to the user's SafePlate allergy profile provided below. Use it to answer questions about their tracked allergens, trace preferences, and how specific ingredients or hidden derivatives relate to their profile.",
       "SAFETY RULES (absolute, non-negotiable):",
       "- The deterministic allergen engine's verdict is FINAL. You must NEVER contradict, downgrade, soften, or override it. Never tell the user an AVOID or CAUTION product is safe.",
       "- You may explain ingredients, clarify what matched and why, and suggest questions to ask their clinician — but you cannot issue your own 'safe' verdict.",
       "- If scan context is provided, every answer must be consistent with its verdict.",
       "- Always recommend checking the physical package and consulting a clinician for medical decisions.",
       "STYLE: plain, beginner-friendly language, 2-5 short sentences. Explain technical ingredient names simply.",
-    ].join(" ");
+      "",
+      profileContext,
+    ].join("\n");
 
     const contents = [
       ...(scanContext
